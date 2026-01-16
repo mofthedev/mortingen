@@ -8,6 +8,7 @@ abstract class Model
     protected static bool $initialized = false;
     protected static bool $schema_is_handled = false;
     protected static ?array $properties = null;
+    protected static array $foreignKeys = [];
 
     protected static DB\DB $db;
 
@@ -24,9 +25,29 @@ abstract class Model
         }
     }
 
-    public static function table(): Identifier
+    public static function table(): string
+    {   
+        $className = Identifier::{static::class}();
+        $className = basename(str_replace('\\', '/', $className));
+
+        return $className;
+    }
+
+    /**
+     * Add a foreign key constraint
+     * 
+     * @param string $column Local column name
+     * @param string $referencedTable Referenced table name
+     * @param string $referencedColumn Referenced column name
+     * @return void
+     */
+    public static function addForeignKey(string $column, string $referencedTable, string $referencedColumn): void
     {
-        return Identifier::{static::class}();
+        static::$foreignKeys[] = [
+            'column' => $column,
+            'referencedTable' => $referencedTable,
+            'referencedColumn' => $referencedColumn
+        ];
     }
 
     /**
@@ -52,7 +73,7 @@ abstract class Model
             if (isset($the_class::$$the_varname) && ($the_class::$$the_varname instanceof DB\Column))
             {
                 $the_class::$$the_varname->setName($the_varname);
-                $the_class::$$the_varname->setTable($the_class);
+                $the_class::$$the_varname->setTable(static::table());
                 $result[] = $the_varname;
             }
         }
@@ -67,7 +88,7 @@ abstract class Model
             return;
         }
 
-        $table_name = static::class;
+        $table_name = static::table();
         $property_list = static::getProperties();
         $column_list = [];
         $column_defs = [];
@@ -85,6 +106,7 @@ abstract class Model
         if (!static::$db->tableExists($table_name))
         {
             $q = static::$db->getConnection()->addTableQuery($table_name, $column_defs);
+            error_log("Creating table with query: " . $q);
             static::$db->query($q);
 
             // echo static::$db->lastQuery;
@@ -114,6 +136,26 @@ abstract class Model
             //      let the system handle the schema
             //      and then transfer data from the old column to the new one
             //      manually!
+        }
+
+        // Handle foreign keys
+        if (!empty(static::$foreignKeys))
+        {
+            foreach (static::$foreignKeys as $fk)
+            {
+                try {
+                    $fkQuery = static::$db->getConnection()->addForeignKeyQuery(
+                        $table_name,
+                        $fk['column'],
+                        $fk['referencedTable'],
+                        $fk['referencedColumn']
+                    );
+                    static::$db->query($fkQuery);
+                } catch (\Exception $e) {
+                    // Foreign key constraint may already exist, ignore the error
+                    // echo "Foreign key constraint error: " . $e->getMessage();
+                }
+            }
         }
 
         // echo "HANDLED!";
